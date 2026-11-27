@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds a release download into dist/ for one platform; the release workflow runs it, and it works locally too.
-#   mac      → dist/DroidDrop-<version>-macOS.zip  (universal, ad-hoc signed)
+#   mac      → dist/DroidDrop-<version>-macOS.zip and .dmg  (universal, ad-hoc signed)
 #   android  → dist/DroidDrop-<version>.apk        (signed with the release key)
 # Android needs DROIDDROP_KEYSTORE (path to the .jks) and DROIDDROP_KEYSTORE_PASSWORD.
 # Usage: scripts/build-release.sh mac|android v1.2.3
@@ -27,6 +27,14 @@ case "$platform" in
         out="$DIST/DroidDrop-$name-macOS.zip"
         rm -f "$out"
         ditto -c -k --keepParent "$app" "$out"
+        dmg="$DIST/DroidDrop-$name-macOS.dmg"
+        rm -f "$dmg"
+        stage="$(mktemp -d)"
+        trap 'rm -rf "$stage"' EXIT
+        ditto "$app" "$stage/DroidDrop.app"
+        ln -s /Applications "$stage/Applications"
+        hdiutil create -volname "DroidDrop" -srcfolder "$stage" -ov -format UDZO -quiet "$dmg"
+        echo "built $dmg"
         ;;
     android)
         if [[ -z "${DROIDDROP_KEYSTORE:-}" || -z "${DROIDDROP_KEYSTORE_PASSWORD:-}" ]]; then
