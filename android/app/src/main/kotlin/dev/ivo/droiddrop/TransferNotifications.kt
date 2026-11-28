@@ -165,10 +165,12 @@ object TransferNotifications {
                 PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE),
             )
 
-    /** Opens the saved file in a viewer. Null when the location is not a content URI. */
+    /** Opens the saved file in a viewer. Null when not a content URI or when direct open is blocked (e.g. APK). */
     private fun openIntent(context: Context, uri: Uri): PendingIntent? {
         if (uri.scheme != "content") return null
-        return PendingIntent.getActivity(context, uri.hashCode(), FileViewer.intent(context, uri), PendingIntent.FLAG_IMMUTABLE)
+        val viewIntent = FileViewer.intent(context, uri)
+        if (ReceivedFileActions.isBlockedFromDirectOpen("", viewIntent.type)) return null
+        return PendingIntent.getActivity(context, uri.hashCode(), viewIntent, PendingIntent.FLAG_IMMUTABLE)
     }
 
     private fun manager(context: Context) = context.getSystemService(NotificationManager::class.java)

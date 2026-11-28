@@ -46,19 +46,37 @@ object ReceivedFileText {
     /** The count beside the Received heading: "1 file", "7 files". */
     fun count(files: Int): String = if (files == 1) "1 file" else "$files files"
 
+    /** Strips Unicode bidirectional control characters so crafted names cannot disguise their real extension. */
+    fun displayName(name: String): String = buildString(name.length) {
+        for (ch in name) {
+            val code = ch.code
+            val isBidi = code == 0x061C || code == 0x200E || code == 0x200F ||
+                code in 0x202A..0x202E || code in 0x2066..0x2069
+            if (!isBidi) append(ch)
+        }
+    }
+
     /** Toast when a row cannot be opened: no viewer app (R7), or the file was deleted since the list was loaded. */
-    fun openFailure(name: String, fileGone: Boolean): String =
-        if (fileGone) "$name is no longer available." else "No app can open $name."
+    fun openFailure(name: String, fileGone: Boolean): String {
+        val safe = displayName(name)
+        return if (fileGone) "$safe is no longer available." else "No app can open $safe."
+    }
+
+    /** Toast when a user taps a received APK; installs should go through the Files app, not DroidDrop's updater permission. */
+    fun apkOpenBlocked(): String = "Open Download/DroidDrop in your file manager to install APK files."
 
     /** Confirmation message before permanently deleting a received file from Download/DroidDrop/. */
     fun deleteConfirmation(name: String): String =
-        "\"$name\" will be permanently deleted from Download/DroidDrop."
+        "\"${displayName(name)}\" will be permanently deleted from Download/DroidDrop."
 
     /** Toast when deleting [name] does not succeed; null when it was deleted cleanly. */
-    fun deleteMessage(name: String, result: ReceivedFiles.DeleteResult): String? = when (result) {
-        ReceivedFiles.DeleteResult.DELETED -> null
-        ReceivedFiles.DeleteResult.ALREADY_GONE -> "$name is no longer available."
-        ReceivedFiles.DeleteResult.FAILED -> "Could not delete $name."
+    fun deleteMessage(name: String, result: ReceivedFiles.DeleteResult): String? {
+        val safe = displayName(name)
+        return when (result) {
+            ReceivedFiles.DeleteResult.DELETED -> null
+            ReceivedFiles.DeleteResult.ALREADY_GONE -> "$safe is no longer available."
+            ReceivedFiles.DeleteResult.FAILED -> "Could not delete $safe."
+        }
     }
 
     /** Toast when no app can open Download/DroidDrop/ or Downloads. */

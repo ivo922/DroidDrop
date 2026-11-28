@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
+import java.net.URI
 import java.security.KeyFactory
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
@@ -70,7 +71,20 @@ object UpdateVerifier {
 
     private fun parseAsset(obj: JsonObject, allowedDownloadPrefix: String): UpdateAsset {
         val url = obj.requiredString("url")
-        if (!url.startsWith(allowedDownloadPrefix) || !url.startsWith("https://")) {
+        val uri = try {
+            URI(url)
+        } catch (e: Exception) {
+            throw UpdateVerificationException("Update download URL is invalid: $url", e)
+        }
+        val segments = uri.rawPath?.split('/').orEmpty()
+        if (!url.startsWith(allowedDownloadPrefix) ||
+            uri.scheme != "https" ||
+            uri.host != "github.com" ||
+            uri.rawUserInfo != null ||
+            uri.rawQuery != null ||
+            uri.rawFragment != null ||
+            segments.any { it == ".." || it.equals("%2e%2e", ignoreCase = true) }
+        ) {
             throw UpdateVerificationException("Update download URL is not allowed: $url")
         }
         val sha256 = obj.requiredString("sha256")

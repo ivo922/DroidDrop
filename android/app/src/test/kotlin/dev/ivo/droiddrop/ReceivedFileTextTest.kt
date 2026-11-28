@@ -118,4 +118,14 @@ class ReceivedFileTextTest {
         assertEquals("Delete file?", ReceivedFileText.DELETE_DIALOG_TITLE)
         assertEquals("Cancel", ReceivedFileText.ACTION_CANCEL)
     }
+
+    @Test
+    fun displayNameStripsBidiOverrides() {
+        val spoofed = "invoice_\u202Egpj.apk"
+        assertEquals("invoice_gpj.apk", ReceivedFileText.displayName(spoofed))
+        assertEquals(
+            "\"invoice_gpj.apk\" will be permanently deleted from Download/DroidDrop.",
+            ReceivedFileText.deleteConfirmation(spoofed),
+        )
+    }
 }

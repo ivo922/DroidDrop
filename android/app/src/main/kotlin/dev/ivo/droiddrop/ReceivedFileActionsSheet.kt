@@ -73,7 +73,7 @@ fun ReceivedFileActionsSheet(
                 )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        file.name,
+                        ReceivedFileText.displayName(file.name),
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,

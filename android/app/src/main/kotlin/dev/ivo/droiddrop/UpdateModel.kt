@@ -34,6 +34,9 @@ class UpdateModel(application: Application) : AndroidViewModel(application) {
     val messages = _messages.receiveAsFlow()
     val installRequests = _installRequests.receiveAsFlow()
 
+    /** Kept across configuration changes while the user grants "Allow from this source" in system settings. */
+    var pendingInstallApk: File? = null
+
     val currentVersionName: String
     val currentVersionCode: Long
 

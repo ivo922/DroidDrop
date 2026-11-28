@@ -78,4 +78,13 @@ class ReceivedFileActionsTest {
         assertNull(ReceivedFileActions.reconcileSelection(uri, setOf("content://other")))
         assertNull(ReceivedFileActions.reconcileSelection(uri, emptySet()))
     }
+
+    @Test
+    fun blocksDirectOpenOfApkByNameOrMime() {
+        assertTrue(ReceivedFileActions.isBlockedFromDirectOpen("app.apk", null))
+        assertTrue(ReceivedFileActions.isBlockedFromDirectOpen("APP.APK", "application/octet-stream"))
+        assertTrue(ReceivedFileActions.isBlockedFromDirectOpen("download", ReceivedFileActions.APK_MIME))
+        assertFalse(ReceivedFileActions.isBlockedFromDirectOpen("photo.jpg", "image/jpeg"))
+        assertFalse(ReceivedFileActions.isBlockedFromDirectOpen("archive.zip", "application/zip"))
+    }
 }

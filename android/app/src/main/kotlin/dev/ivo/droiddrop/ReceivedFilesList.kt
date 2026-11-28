@@ -83,7 +83,7 @@ fun ReceivedFileRow(
     ) {
         FileTile(file)
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(file.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(ReceivedFileText.displayName(file.name), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 ReceivedFileText.detail(file.name, file.addedMillis, nowMillis, ZoneId.systemDefault()),
                 style = MaterialTheme.typography.bodyMedium,

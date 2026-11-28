@@ -84,6 +84,16 @@ class UpdateTest {
             UpdateVerifier.verifyAndParse(badUrl.bytes, badUrl.sigBase64, badUrl.pubBase64)
         }
 
+        val traversalUrl = makeSigned(androidUrl = "https://github.com/ivo922/DroidDrop/releases/download/v0.4.0/../../other/evil.apk")
+        assertThrows(UpdateVerificationException::class.java) {
+            UpdateVerifier.verifyAndParse(traversalUrl.bytes, traversalUrl.sigBase64, traversalUrl.pubBase64)
+        }
+
+        val queryUrl = makeSigned(androidUrl = "https://github.com/ivo922/DroidDrop/releases/download/v0.4.0/DroidDrop.apk?next=evil")
+        assertThrows(UpdateVerificationException::class.java) {
+            UpdateVerifier.verifyAndParse(queryUrl.bytes, queryUrl.sigBase64, queryUrl.pubBase64)
+        }
+
         val badHash = makeSigned(sha256 = "not-a-hash")
         assertThrows(UpdateVerificationException::class.java) {
             UpdateVerifier.verifyAndParse(badHash.bytes, badHash.sigBase64, badHash.pubBase64)

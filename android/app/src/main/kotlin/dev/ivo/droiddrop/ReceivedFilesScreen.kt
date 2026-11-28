@@ -337,7 +337,7 @@ private fun GalleryRow(
                             onLongClick = { onActions(file) },
                             onLongClickLabel = ReceivedFileText.ACTIONS_LABEL,
                         )
-                        .semantics { contentDescription = file.name },
+                        .semantics { contentDescription = ReceivedFileText.displayName(file.name) },
                 )
             }
         }
@@ -349,7 +349,7 @@ private fun GalleryRow(
 @Composable
 private fun FileText(file: ReceivedFile, modifier: Modifier) {
     Column(modifier = modifier) {
-        Text(file.name, style = MaterialTheme.typography.bodyLarge, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(ReceivedFileText.displayName(file.name), style = MaterialTheme.typography.bodyLarge, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(
             ReceivedFileText.timeDetail(file.name, file.addedMillis, ZoneId.systemDefault()),
             style = MaterialTheme.typography.bodyMedium,

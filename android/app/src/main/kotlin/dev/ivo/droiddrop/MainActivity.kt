@@ -46,7 +46,6 @@ class MainActivity : ComponentActivity() {
     private var showAll by mutableStateOf(false)
     private var scanAfterLocalNetworkGrant = false
     private var permissionRequestOpen = false
-    private var pendingInstallApk: File? = null
     private lateinit var store: PairingStore
     private val receivedFiles: ReceivedFilesModel by viewModels()
     private val updateModel: UpdateModel by viewModels()
@@ -83,12 +82,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private val unknownSourcesSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        val apk = pendingInstallApk ?: return@registerForActivityResult
+        val apk = updateModel.pendingInstallApk ?: return@registerForActivityResult
+        updateModel.pendingInstallApk = null
         if (packageManager.canRequestPackageInstalls() && apk.exists()) {
-            pendingInstallApk = null
             startApkInstaller(apk)
         } else {
-            pendingInstallApk = null
             Toast.makeText(this, "Allow installing unknown apps for DroidDrop to finish updating.", Toast.LENGTH_LONG).show()
         }
     }
@@ -334,18 +332,47 @@ class MainActivity : ComponentActivity() {
     private fun refreshReceived() = receivedFiles.list.refresh()
 
     private fun openReceived(file: ReceivedFile) {
+        if (ReceivedFileActions.isBlockedFromDirectOpen(file.name, file.mime)) {
+            Toast.makeText(this, ReceivedFileText.apkOpenBlocked(), Toast.LENGTH_LONG).show()
+            return
+        }
         scope.launch {
             val intent = prepareFileIntent(file) { FileViewer.intent(this@MainActivity, file.uri) } ?: return@launch
+            if (ReceivedFileActions.isBlockedFromDirectOpen(file.name, intent.type)) {
+                Toast.makeText(this@MainActivity, ReceivedFileText.apkOpenBlocked(), Toast.LENGTH_LONG).show()
+                return@launch
+            }
             launchFileIntent(file, intent)
         }
     }
 
-    private fun openReceivedWith(file: ReceivedFile) =
-        launchExistingFileIntent(file) {
-            val viewIntent = FileViewer.intent(this@MainActivity, file.uri)
-            if (!FileViewer.hasHandler(this@MainActivity, viewIntent)) throw ActivityNotFoundException()
-            FileViewer.openWithIntent(viewIntent)
+    private fun openReceivedWith(file: ReceivedFile) {
+        if (ReceivedFileActions.isBlockedFromDirectOpen(file.name, file.mime)) {
+            Toast.makeText(this, ReceivedFileText.apkOpenBlocked(), Toast.LENGTH_LONG).show()
+            return
         }
+        scope.launch {
+            var blocked = false
+            val intent = prepareFileIntent(file) {
+                val existence = ReceivedFiles.checkExists(this@MainActivity, file.uri)
+                if (ReceivedFileActions.onExistenceCheck(existence) == ReceivedFileActions.ExistenceDecision.FILE_GONE) {
+                    throw IllegalArgumentException("File gone: ${file.uri}")
+                }
+                val viewIntent = FileViewer.intent(this@MainActivity, file.uri)
+                if (ReceivedFileActions.isBlockedFromDirectOpen(file.name, viewIntent.type)) {
+                    blocked = true
+                    return@prepareFileIntent null
+                }
+                if (!FileViewer.hasHandler(this@MainActivity, viewIntent)) throw ActivityNotFoundException()
+                FileViewer.openWithIntent(viewIntent)
+            }
+            if (blocked) {
+                Toast.makeText(this@MainActivity, ReceivedFileText.apkOpenBlocked(), Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            intent?.let { launchFileIntent(file, it) }
+        }
+    }
 
     private fun shareReceived(file: ReceivedFile) =
         launchExistingFileIntent(file) { FileViewer.shareIntent(this@MainActivity, file) }
@@ -364,7 +391,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private suspend fun prepareFileIntent(file: ReceivedFile, buildIntent: () -> Intent): Intent? = try {
+    private suspend fun prepareFileIntent(file: ReceivedFile, buildIntent: () -> Intent?): Intent? = try {
         withContext(Dispatchers.IO) { buildIntent() }
     } catch (e: ActivityNotFoundException) {
         reportOpenFailure(file, fileGone = false)
@@ -410,7 +437,7 @@ class MainActivity : ComponentActivity() {
 
     private fun installUpdateApk(apk: File) {
         if (!packageManager.canRequestPackageInstalls()) {
-            pendingInstallApk = apk
+            updateModel.pendingInstallApk = apk
             val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:$packageName".toUri())
             unknownSourcesSettings.launch(intent)
             return

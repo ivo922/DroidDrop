@@ -2,11 +2,21 @@ package dev.ivo.droiddrop
 
 /** Pure decision logic for received-file quick actions, separated from Activity glue so it can be unit tested. */
 object ReceivedFileActions {
+    const val APK_MIME = "application/vnd.android.package-archive"
+
     /** Targets tried in order when opening Download/DroidDrop/ in a file manager. */
     enum class FolderTarget { GOOGLE_DOCUMENTS_UI, AOSP_DOCUMENTS_UI, DOWNLOADS }
 
     /** What to do after checking whether a received file still exists in MediaStore. */
     enum class ExistenceDecision { LAUNCH, FILE_GONE }
+
+    /**
+     * Blocks launching arbitrary received APKs directly from DroidDrop so the app's REQUEST_INSTALL_PACKAGES
+     * permission is reserved exclusively for signed self-updates.
+     */
+    fun isBlockedFromDirectOpen(name: String, mime: String?): Boolean =
+        mime.equals(APK_MIME, ignoreCase = true) ||
+            ReceivedFileText.extension(name).equals("APK", ignoreCase = true)
 
     /**
      * Tries each folder target in order until one opens. Targeting the system DocumentsUI packages first avoids
