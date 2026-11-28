@@ -91,8 +91,14 @@ public enum UpdateVerifier {
 
     private static func validate(_ asset: UpdateAsset, allowedDownloadPrefix: String) throws {
         guard asset.url.hasPrefix(allowedDownloadPrefix),
-              let parsed = URL(string: asset.url),
-              parsed.scheme == "https" else {
+              let components = URLComponents(string: asset.url),
+              components.scheme == "https",
+              components.host == "github.com",
+              components.user == nil,
+              components.password == nil,
+              components.query == nil,
+              components.fragment == nil,
+              !components.path.split(separator: "/").contains("..") else {
             throw UpdateVerificationError.invalidAssetURL(asset.url)
         }
         guard isHexSHA256(asset.sha256) else {

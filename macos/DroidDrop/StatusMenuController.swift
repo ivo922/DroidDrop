@@ -152,11 +152,11 @@ final class StatusMenuController: NSObject, NSMenuDelegate, NSMenuItemValidation
             menu.addItem(disabled("No received files"))
         } else {
             for url in files {
-                let name = url.lastPathComponent
-                let title = ReceivedFiles.menuTitle(for: name)
+                let display = ReceivedFiles.displayName(for: url.lastPathComponent)
+                let title = ReceivedFiles.menuTitle(for: display)
                 let fileItem = item(title, #selector(openReceivedFile(_:)))
                 fileItem.representedObject = url
-                if title != name { fileItem.toolTip = name }
+                if title != display { fileItem.toolTip = display }
                 if let icon = NSWorkspace.shared.icon(forFile: url.path).copy() as? NSImage {
                     icon.size = NSSize(width: 16, height: 16)
                     fileItem.image = icon

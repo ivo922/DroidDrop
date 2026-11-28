@@ -59,6 +59,18 @@ import Testing
         #expect(throws: UpdateVerificationError.invalidAssetURL("https://evil.example.com/DroidDrop.zip")) {
             try UpdateVerifier.verifyAndDecode(manifestData: data, signatureBase64: sig, publicKeyBase64: pub)
         }
+
+        let traversal = "https://github.com/ivo922/DroidDrop/releases/download/v0.4.0/../../other/evil.zip"
+        let (tData, tSig, tPub) = try signedManifest(macURL: traversal)
+        #expect(throws: UpdateVerificationError.invalidAssetURL(traversal)) {
+            try UpdateVerifier.verifyAndDecode(manifestData: tData, signatureBase64: tSig, publicKeyBase64: tPub)
+        }
+
+        let withQuery = "https://github.com/ivo922/DroidDrop/releases/download/v0.4.0/DroidDrop.zip?redirect=evil"
+        let (qData, qSig, qPub) = try signedManifest(macURL: withQuery)
+        #expect(throws: UpdateVerificationError.invalidAssetURL(withQuery)) {
+            try UpdateVerifier.verifyAndDecode(manifestData: qData, signatureBase64: qSig, publicKeyBase64: qPub)
+        }
     }
 
     @Test func rejectsInvalidHashAndZeroSize() throws {

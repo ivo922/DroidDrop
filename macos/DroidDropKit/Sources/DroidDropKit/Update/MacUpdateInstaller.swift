@@ -3,6 +3,7 @@ import Foundation
 public enum MacUpdateError: Error, LocalizedError {
     case httpStatus(Int)
     case insecureRedirect(String)
+    case responseTooLarge(limit: Int)
     case sizeMismatch(expected: Int, actual: Int)
     case hashMismatch
     case extractionFailed(String)
@@ -19,6 +20,8 @@ public enum MacUpdateError: Error, LocalizedError {
             return "Update server returned HTTP \(code)."
         case .insecureRedirect(let url):
             return "Refused insecure redirect to \(url)."
+        case .responseTooLarge(let limit):
+            return "Update server response exceeded \(limit) bytes."
         case .sizeMismatch(let expected, let actual):
             return "Downloaded update size (\(actual) bytes) did not match expected (\(expected) bytes)."
         case .hashMismatch:
@@ -44,6 +47,8 @@ public enum MacUpdateError: Error, LocalizedError {
 /// Downloads, verifies, unpacks, and atomically replaces the running macOS app bundle.
 public enum MacUpdateInstaller {
     private static let requestTimeout: TimeInterval = 20
+    private static let maxManifestBytes = 256 * 1024
+    private static let maxSignatureBytes = 1024
 
     public static func fetchLatest(
         manifestURL: URL = UpdateConfig.manifestURL,
@@ -51,10 +56,8 @@ public enum MacUpdateInstaller {
         publicKeyBase64: String = UpdateConfig.publicKeyBase64,
         allowedDownloadPrefix: String = UpdateConfig.allowedDownloadPrefix
     ) async throws -> UpdateManifest {
-        let session = makeSession(delegate: HTTPSRedirectDelegate())
-        defer { session.finishTasksAndInvalidate() }
-        async let manifestData = fetchBytes(from: manifestURL, session: session)
-        async let sigData = fetchBytes(from: signatureURL, session: session)
+        async let manifestData = fetchBytes(from: manifestURL, maxBytes: maxManifestBytes)
+        async let sigData = fetchBytes(from: signatureURL, maxBytes: maxSignatureBytes)
         let (rawManifest, rawSig) = try await (manifestData, sigData)
         guard let sigText = String(data: rawSig, encoding: .utf8) else {
             throw UpdateVerificationError.invalidSignatureFormat
@@ -152,7 +155,7 @@ public enum MacUpdateInstaller {
         process.executableURL = URL(filePath: "/bin/sh")
         process.arguments = [
             "-c",
-            #"pid="$1"; app="$2"; while kill -0 "$pid" 2>/dev/null; do sleep 0.1; done; open -n "$app""#,
+            #"pid="$1"; app="$2"; i=0; while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done; open -n "$app""#,
             "_",
             String(pid),
             appURL.path,
@@ -175,14 +178,15 @@ public enum MacUpdateInstaller {
         return URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
     }
 
-    private static func fetchBytes(from url: URL, session: URLSession) async throws -> Data {
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: requestTimeout)
-        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
-        let (data, response) = try await session.data(for: request)
-        if let http = response as? HTTPURLResponse, http.statusCode != 200 {
-            throw MacUpdateError.httpStatus(http.statusCode)
+    private static func fetchBytes(from url: URL, maxBytes: Int) async throws -> Data {
+        try await withCheckedThrowingContinuation { continuation in
+            let delegate = CappedDataDelegate(maxBytes: maxBytes, continuation: continuation)
+            let session = makeSession(delegate: delegate)
+            delegate.session = session
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: requestTimeout)
+            request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+            session.dataTask(with: request).resume()
         }
-        return data
     }
 
     private static func downloadFile(
@@ -230,6 +234,70 @@ private class HTTPSRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecke
     }
 }
 
+private final class CappedDataDelegate: HTTPSRedirectDelegate, URLSessionDataDelegate, @unchecked Sendable {
+    private let maxBytes: Int
+    private var buffer = Data()
+    private var continuation: CheckedContinuation<Data, Error>?
+    private let lock = NSLock()
+    var session: URLSession?
+
+    init(maxBytes: Int, continuation: CheckedContinuation<Data, Error>) {
+        self.maxBytes = maxBytes
+        self.continuation = continuation
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+            completionHandler(.cancel)
+            finish(.failure(MacUpdateError.httpStatus(http.statusCode)))
+            return
+        }
+        if response.expectedContentLength > Int64(maxBytes) {
+            completionHandler(.cancel)
+            finish(.failure(MacUpdateError.responseTooLarge(limit: maxBytes)))
+            return
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        let exceeded: Bool = lock.withLock {
+            if buffer.count + data.count > maxBytes { return true }
+            buffer.append(data)
+            return false
+        }
+        if exceeded {
+            dataTask.cancel()
+            finish(.failure(MacUpdateError.responseTooLarge(limit: maxBytes)))
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error {
+            finish(.failure(error))
+        } else {
+            let result = lock.withLock { buffer }
+            finish(.success(result))
+        }
+    }
+
+    private func finish(_ result: Result<Data, Error>) {
+        lock.lock()
+        let cont = continuation
+        continuation = nil
+        let activeSession = session
+        session = nil
+        lock.unlock()
+        activeSession?.finishTasksAndInvalidate()
+        cont?.resume(with: result)
+    }
+}
+
 private final class DownloadDelegate: HTTPSRedirectDelegate, URLSessionDownloadDelegate, @unchecked Sendable {
     private let expectedSize: Int
     private let onProgress: @Sendable (Double) -> Void
@@ -254,6 +322,12 @@ private final class DownloadDelegate: HTTPSRedirectDelegate, URLSessionDownloadD
         totalBytesWritten: Int64,
         totalBytesExpectedToWrite: Int64
     ) {
+        if totalBytesWritten > Int64(expectedSize) || totalBytesExpectedToWrite > Int64(expectedSize) {
+            let actual = Int(max(totalBytesWritten, totalBytesExpectedToWrite))
+            downloadTask.cancel()
+            finish(.failure(MacUpdateError.sizeMismatch(expected: expectedSize, actual: actual)))
+            return
+        }
         let total = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : Int64(expectedSize)
         guard total > 0 else { return }
         onProgress(min(max(Double(totalBytesWritten) / Double(total), 0), 1))

@@ -77,5 +77,8 @@ import Testing
         let shortened = ReceivedFiles.menuTitle(for: long, maxCharacters: 30)
         #expect(shortened == "quarterly_financia…6_11_27.pdf")
         #expect(shortened.count == 30)
+
+        let spoofed = "invoice_\u{202E}gpj.command"
+        #expect(ReceivedFiles.menuTitle(for: spoofed) == "invoice_gpj.command")
     }
 }
