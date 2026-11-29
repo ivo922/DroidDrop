@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0 — 2026-11-29
+
+### macOS
+- Added bidirectional clipboard image sync (PNG, JPEG, WebP, and TIFF-to-PNG conversion) with echo prevention.
+
+### Android
+- Added bidirectional clipboard image sync across the notification action, Quick Settings tile, in-app button, foreground listener, and "Hold Mac clips while locked".
+
 ## 0.4.0 — 2026-11-27
 
 ### macOS
