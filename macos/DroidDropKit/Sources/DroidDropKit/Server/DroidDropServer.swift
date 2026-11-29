@@ -278,6 +278,15 @@ public final class DroidDropServer: @unchecked Sendable {
         queue.async { [weak self] in self?.established(fingerprint, session)?.framed.send(message) }
     }
 
+    /// Sends frames in order to the established session of `fingerprint`; with `session`, only while that session is still it.
+    public func send(_ frames: [Frame], to fingerprint: Data, session: SessionID? = nil) {
+        guard !frames.isEmpty else { return }
+        queue.async { [weak self] in
+            guard let target = self?.established(fingerprint, session) else { return }
+            for frame in frames { target.framed.send(frame) }
+        }
+    }
+
     /// Sends a chunk to the established session of `fingerprint` (with `session`, only to that one);
     /// `completion(false)` when there is none. Safe from any thread.
     /// Frames sent through `send(_:to:session:)` and here leave in call order. `completion` runs on `queue`.
@@ -292,6 +301,17 @@ public final class DroidDropServer: @unchecked Sendable {
     /// Sends to every established session. Dropped when there is none; nothing is queued for later sessions.
     public func broadcast(_ message: Message) {
         queue.async { [weak self] in self?.sessions.values.forEach { $0.framed.send(message) } }
+    }
+
+    /// Sends frames in order to every established session. Dropped when there is none.
+    public func broadcast(_ frames: [Frame]) {
+        guard !frames.isEmpty else { return }
+        queue.async { [weak self] in
+            guard let self else { return }
+            for session in self.sessions.values {
+                for frame in frames { session.framed.send(frame) }
+            }
+        }
     }
 
     // MARK: Sessions

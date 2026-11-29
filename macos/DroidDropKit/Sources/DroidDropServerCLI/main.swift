@@ -67,6 +67,26 @@ let transfers = FileTransfers(
     partials: PartialStore(directory: stateDirectory.appending(path: "partials")),
     destination: downloadsDirectory ?? stateDirectory.appending(path: "downloads")
 )
+let clipImages = ClipboardImageInbox()
+var clipPeerNames: [Data: String] = [:]
+let transfersOnSessionEnded = server.onSessionEnded
+let transfersOnChunk = server.onChunk
+server.onSessionEnded = { fingerprint in
+    clipImages.reset(fingerprint: fingerprint)
+    clipPeerNames.removeValue(forKey: fingerprint)
+    transfersOnSessionEnded?(fingerprint)
+}
+server.onChunk = { fingerprint, transferId, offset, data in
+    let result = clipImages.chunk(from: fingerprint, transferId: transferId, offset: offset, data: data)
+    if result.consumed {
+        if let image = result.completed {
+            let name = clipPeerNames[fingerprint] ?? "unknown"
+            emit("CLIP_IMAGE \(name) \(image.mime) \(image.data.count) \(image.sha256)")
+        }
+        return
+    }
+    transfersOnChunk?(fingerprint, transferId, offset, data)
+}
 transfers.onOutcome = { _, outcome in
     switch outcome {
     case .received(_, let url):
@@ -88,6 +108,11 @@ server.onConnectedPeersChanged = { emit("CONNECTED \($0.map(\.name).joined(separ
 server.onMessage = { peer, message in
     let json = (try? MessageCodec.encode(message)).map { String(decoding: $0, as: UTF8.self) } ?? "?"
     emit("MESSAGE \(peer.name) \(json)")
+    if case let .clipImage(id, mime, size, sha256) = message {
+        clipPeerNames[peer.fingerprint] = peer.name
+        clipImages.start(from: peer.fingerprint, id: id, mime: mime, size: size, sha256: sha256)
+        return
+    }
     transfers.receive(message, from: peer.fingerprint)
 }
 
@@ -151,6 +176,27 @@ Thread.detachNewThread {
                 continue
             }
             transfers.send(words.dropFirst(2).map { URL(fileURLWithPath: $0) }, to: fingerprint)
+        case "send-clip-image" where words.count == 4:
+            guard let fingerprint = Base64URL.decode32(words[1]) else {
+                emit("ERROR bad fingerprint")
+                continue
+            }
+            let mime = words[2]
+            guard let data = try? Data(contentsOf: URL(fileURLWithPath: words[3])) else {
+                emit("ERROR unreadable image")
+                continue
+            }
+            guard ClipboardImageRules.acceptIncoming(mime: mime, size: data.count) else {
+                emit("ERROR unsupported or oversized image")
+                continue
+            }
+            guard server.connectedPeers().contains(where: { $0.fingerprint == fingerprint }) else {
+                emit("ERROR peer not connected")
+                continue
+            }
+            let id = UUID().uuidString.lowercased()
+            let sha = ClipboardImageRules.sha256Hex(data)
+            server.send(ClipboardImageRules.frames(id: id, mime: mime, sha256: sha, data: data), to: fingerprint)
         default:
             emit("ERROR unknown command")
         }

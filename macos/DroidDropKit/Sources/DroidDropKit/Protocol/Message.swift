@@ -31,6 +31,7 @@ public enum Message: Equatable, Sendable {
     case ping(id: Int)
     case pong(id: Int)
     case clip(id: String, mime: String, text: String)
+    case clipImage(id: String, mime: String, size: Int, sha256: String)
     case fileOffer(transferId: String, name: String, size: Int, sha256: String, mime: String, batch: BatchInfo?)
     case fileAccept(transferId: String, offset: Int)
     case fileReject(transferId: String, reason: String)
@@ -84,6 +85,10 @@ private extension Message {
             self = .pong(id: try m.integer("id"))
         case "clip":
             self = .clip(id: try m.uuid("id"), mime: try m.nonEmpty("mime"), text: try m.string("text"))
+        case "clip_image":
+            let size = try m.integer("size")
+            guard size >= 1 else { throw ProtocolError("size must be >= 1") }
+            self = .clipImage(id: try m.uuid("id"), mime: try m.nonEmpty("mime"), size: size, sha256: try m.sha256hex("sha256"))
         case "file_offer":
             self = .fileOffer(transferId: try m.uuid("transferId"), name: try m.nonEmpty("name"), size: try m.integer("size"),
                               sha256: try m.sha256hex("sha256"), mime: try m.nonEmpty("mime"),
@@ -149,6 +154,12 @@ extension Message: Encodable {
             try c.encode(id, forKey: .id)
             try c.encode(mime, forKey: .mime)
             try c.encode(text, forKey: .text)
+        case let .clipImage(id, mime, size, sha256):
+            try c.encode("clip_image", forKey: .type)
+            try c.encode(id, forKey: .id)
+            try c.encode(mime, forKey: .mime)
+            try c.encode(size, forKey: .size)
+            try c.encode(sha256, forKey: .sha256)
         case let .fileOffer(transferId, name, size, sha256, mime, batch):
             try c.encode("file_offer", forKey: .type)
             try c.encode(transferId, forKey: .transferId)

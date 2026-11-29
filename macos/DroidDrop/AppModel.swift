@@ -64,15 +64,37 @@ final class AppModel: ObservableObject {
             destination: receivedFilesFolder
         )
         self.transfers = transfers
-        server.onMessage = { [weak self, weak transfers] peer, message in
-            guard case .clip(_, let mime, let text) = message else {
-                transfers?.receive(message, from: peer.fingerprint)
+        let clipImages = ClipboardImageInbox()
+        let transfersOnSessionEnded = server.onSessionEnded
+        let transfersOnChunk = server.onChunk
+        server.onSessionEnded = { fingerprint in
+            clipImages.reset(fingerprint: fingerprint)
+            transfersOnSessionEnded?(fingerprint)
+        }
+        server.onChunk = { [weak self] fingerprint, transferId, offset, data in
+            let result = clipImages.chunk(from: fingerprint, transferId: transferId, offset: offset, data: data)
+            if result.consumed {
+                if let image = result.completed {
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated { _ = self?.clipboard?.applyImage(mime: image.mime, data: image.data) }
+                    }
+                }
                 return
             }
-            // Rejected clips are dropped silently: their text is never logged.
-            guard let text = ClipboardInbox.accept(mime: mime, text: text) else { return }
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { _ = self?.clipboard?.apply(text) }
+            transfersOnChunk?(fingerprint, transferId, offset, data)
+        }
+        server.onMessage = { [weak self, weak transfers] peer, message in
+            switch message {
+            case .clip(_, let mime, let text):
+                // Rejected clips are dropped silently: their text is never logged.
+                guard let text = ClipboardInbox.accept(mime: mime, text: text) else { return }
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { _ = self?.clipboard?.apply(text) }
+                }
+            case .clipImage(let id, let mime, let size, let sha256):
+                clipImages.start(from: peer.fingerprint, id: id, mime: mime, size: size, sha256: sha256)
+            default:
+                transfers?.receive(message, from: peer.fingerprint)
             }
         }
         // DispatchQueue.main keeps FIFO order (one Task per callback does not), so a stale progress snapshot can
@@ -107,7 +129,9 @@ final class AppModel: ObservableObject {
             }
         }
         notifier.onRetry = { [weak self] urls, fingerprint in self?.retry(urls, to: fingerprint) }
-        clipboard = ClipboardMonitor { [weak server] message in server?.broadcast(message) }
+        clipboard = ClipboardMonitor { [weak server] payload in
+            server?.broadcast(payload.frames())
+        }
         server.onConnectedPeersChanged = { [weak self] peers in
             Task { @MainActor [weak self] in
                 guard let self else { return }

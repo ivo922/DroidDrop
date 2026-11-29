@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import DroidDropKit
 
@@ -90,5 +91,60 @@ import Testing
         #expect(outbox.poll(changeCount: 5) { plain("x") } == nil)
         #expect(outbox.poll(changeCount: 6) { plain("x") } == nil)
         #expect(outbox.poll(changeCount: 7) { plain("y") } == .clip(id: "id-1", mime: "text/plain", text: "y"))
+    }
+
+    @Test func sendsImageWhenNoTextPresent() {
+        var outbox = makeOutbox()
+        let bytes = Data([0x89, 0x50, 0x4E, 0x47])
+        let sha = ClipboardImageRules.sha256Hex(bytes)
+        _ = outbox.pollPayload(changeCount: 0) { plain(nil) }
+        let payload = outbox.pollPayload(changeCount: 1) {
+            PasteboardContents(types: ["public.png"], text: nil, image: PasteboardImage(mime: "image/png", data: bytes))
+        }
+        #expect(payload == .image(id: "id-1", mime: "image/png", sha256: sha, data: bytes))
+    }
+
+    @Test func prefersTextWhenBothTextAndImageExist() {
+        var outbox = makeOutbox()
+        let bytes = Data([0x89, 0x50, 0x4E, 0x47])
+        _ = outbox.pollPayload(changeCount: 0) { plain(nil) }
+        let payload = outbox.pollPayload(changeCount: 1) {
+            PasteboardContents(types: ["public.utf8-plain-text", "public.png"], text: "cells",
+                               image: PasteboardImage(mime: "image/png", data: bytes))
+        }
+        #expect(payload == .text(.clip(id: "id-1", mime: "text/plain", text: "cells")))
+    }
+
+    @Test func skipsOversizedUnsupportedAndConcealedImages() {
+        var outbox = makeOutbox()
+        _ = outbox.pollPayload(changeCount: 0) { plain(nil) }
+        let tooBig = Data(count: ClipboardImageRules.maxImageBytes + 1)
+        #expect(outbox.pollPayload(changeCount: 1) {
+            PasteboardContents(types: ["public.png"], text: nil, image: PasteboardImage(mime: "image/png", data: tooBig))
+        } == nil)
+        #expect(outbox.pollPayload(changeCount: 2) {
+            PasteboardContents(types: ["image/gif"], text: nil, image: PasteboardImage(mime: "image/gif", data: Data([1, 2])))
+        } == nil)
+        #expect(outbox.pollPayload(changeCount: 3) {
+            PasteboardContents(types: ["public.png", "public.file-url"], text: nil,
+                               image: PasteboardImage(mime: "image/png", data: Data([1, 2])))
+        } == nil)
+    }
+
+    @Test func skipsImageJustAppliedFromPhone() {
+        var outbox = makeOutbox()
+        let bytes = Data([1, 2, 3, 4])
+        _ = outbox.pollPayload(changeCount: 1) { plain(nil) }
+        outbox.noteApplied(imageData: bytes, changeCount: 2)
+        var reads = 0
+        #expect(outbox.pollPayload(changeCount: 2) {
+            reads += 1
+            return PasteboardContents(types: ["public.png"], text: nil, image: PasteboardImage(mime: "image/png", data: bytes))
+        } == nil)
+        #expect(reads == 0)
+        // Even if changeCount bumps, same bytes are still skipped via lastRemoteHash.
+        #expect(outbox.pollPayload(changeCount: 3) {
+            PasteboardContents(types: ["public.png"], text: nil, image: PasteboardImage(mime: "image/png", data: bytes))
+        } == nil)
     }
 }

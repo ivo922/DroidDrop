@@ -1,6 +1,7 @@
 import AppKit
+import UniformTypeIdentifiers
 
-/// Polls a pasteboard on the main run loop and hands each new clip to `send`.
+/// Polls a pasteboard on the main run loop and hands each new clip to `sendPayload`.
 /// Run it only while a phone is connected: reading the pasteboard may raise a macOS access alert.
 @MainActor
 public final class ClipboardMonitor {
@@ -8,11 +9,11 @@ public final class ClipboardMonitor {
 
     private let pasteboard: NSPasteboard
     private var outbox: ClipboardOutbox
-    private let send: (Message) -> Void
+    private let send: (ClipboardPayload) -> Void
     private(set) var timer: Timer?
 
     public init(pasteboard: NSPasteboard = .general, outbox: ClipboardOutbox = ClipboardOutbox(),
-                send: @escaping (Message) -> Void) {
+                send: @escaping (ClipboardPayload) -> Void) {
         self.pasteboard = pasteboard
         self.outbox = outbox
         self.send = send
@@ -38,7 +39,7 @@ public final class ClipboardMonitor {
         timer = nil
     }
 
-    /// Writes a clip from the phone and records it so it is not sent back. False when the pasteboard refused it.
+    /// Writes a text clip from the phone and records it so it is not sent back. False when the pasteboard refused it.
     @discardableResult
     public func apply(_ text: String) -> Bool {
         pasteboard.clearContents()
@@ -47,10 +48,41 @@ public final class ClipboardMonitor {
         return true
     }
 
+    /// Writes an image clip from the phone and records it so it is not sent back. False when unsupported or refused.
+    @discardableResult
+    public func applyImage(mime: String, data: Data) -> Bool {
+        guard ClipboardImageRules.acceptIncoming(mime: mime, size: data.count) else { return false }
+        let type: NSPasteboard.PasteboardType
+        let written: Data
+        switch mime {
+        case "image/png":
+            type = .png
+            written = data
+        case "image/jpeg":
+            type = NSPasteboard.PasteboardType(UTType.jpeg.identifier)
+            written = data
+        case "image/webp":
+            // Many macOS apps (Preview, Notes, Mail) do not paste raw WebP; transcode to PNG when possible.
+            if let png = ClipboardImageRules.convertToPNG(data), !png.isEmpty {
+                type = .png
+                written = png
+            } else {
+                type = NSPasteboard.PasteboardType(UTType.webP.identifier)
+                written = data
+            }
+        default:
+            return false
+        }
+        pasteboard.clearContents()
+        guard pasteboard.setData(written, forType: type) else { return false }
+        outbox.noteApplied(imageData: written, changeCount: pasteboard.changeCount)
+        return true
+    }
+
     func tick() {
         let pasteboard = pasteboard
-        if let clip = outbox.poll(changeCount: pasteboard.changeCount, contents: { .read(from: pasteboard) }) {
-            send(clip)
+        if let payload = outbox.pollPayload(changeCount: pasteboard.changeCount, contents: { .read(from: pasteboard) }) {
+            send(payload)
         }
     }
 }

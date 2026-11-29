@@ -1,16 +1,21 @@
 import AppKit
 import Testing
+import UniformTypeIdentifiers
 @testable import DroidDropKit
 
 final class Sent {
     var messages: [Message] = []
+    var payloads: [ClipboardPayload] = []
 }
 
 @MainActor @Suite struct ClipboardMonitorTests {
     func makeMonitor() -> (NSPasteboard, ClipboardMonitor, Sent) {
         let pasteboard = NSPasteboard(name: .init("dev.ivo.droiddrop.tests.\(UUID().uuidString)"))
         let sent = Sent()
-        let monitor = ClipboardMonitor(pasteboard: pasteboard) { sent.messages.append($0) }
+        let monitor = ClipboardMonitor(pasteboard: pasteboard) { payload in
+            sent.payloads.append(payload)
+            if case .text(let message) = payload { sent.messages.append(message) }
+        }
         return (pasteboard, monitor, sent)
     }
 
@@ -115,5 +120,55 @@ final class Sent {
         pasteboard.clearContents(); pasteboard.setString("typed on mac", forType: .string)
         monitor.tick()
         #expect(sent.messages.count == 1)
+    }
+
+    @Test func sendsPNGAndTIFFImagesCopiedAfterStart() {
+        let (pasteboard, monitor, sent) = makeMonitor()
+        defer { pasteboard.releaseGlobally() }
+        monitor.tick()
+
+        let png = ClipboardImageTests.samplePNG()
+        pasteboard.clearContents()
+        pasteboard.setData(png, forType: .png)
+        monitor.tick()
+        guard case let .image(id, mime, sha256, data)? = sent.payloads.first else {
+            Issue.record("expected image payload: \(sent.payloads)"); return
+        }
+        #expect(WireFormat.isUUID(id))
+        #expect(mime == "image/png")
+        #expect(data == png)
+        #expect(sha256 == ClipboardImageRules.sha256Hex(png))
+
+        // TIFF-only copy (e.g. Preview) is converted to PNG.
+        let tiff = ClipboardImageTests.sampleTIFF()
+        pasteboard.clearContents()
+        pasteboard.setData(tiff, forType: .tiff)
+        monitor.tick()
+        guard sent.payloads.count == 2,
+              case let .image(_, tiffMime, _, tiffPng) = sent.payloads[1] else {
+            Issue.record("expected converted TIFF payload: \(sent.payloads)"); return
+        }
+        #expect(tiffMime == "image/png")
+        #expect(tiffPng.starts(with: [0x89, 0x50, 0x4E, 0x47]))
+    }
+
+    @Test func applyImageWritesPasteboardAndDoesNotEcho() {
+        let (pasteboard, monitor, sent) = makeMonitor()
+        defer { pasteboard.releaseGlobally() }
+        monitor.tick()
+
+        let png = ClipboardImageTests.samplePNG()
+        #expect(monitor.applyImage(mime: "image/png", data: png))
+        #expect(pasteboard.data(forType: .png) == png)
+        #expect(NSImage(pasteboard: pasteboard) != nil)
+        monitor.tick()
+        #expect(sent.payloads.isEmpty)
+
+        let jpeg = ClipboardImageTests.sampleJPEG()
+        #expect(monitor.applyImage(mime: "image/jpeg", data: jpeg))
+        #expect(pasteboard.data(forType: NSPasteboard.PasteboardType(UTType.jpeg.identifier)) == jpeg)
+        #expect(NSImage(pasteboard: pasteboard) != nil)
+        monitor.tick()
+        #expect(sent.payloads.isEmpty)
     }
 }
