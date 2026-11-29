@@ -275,6 +275,68 @@ if ! grep -E '^MESSAGE devcli .*"type":"clip"' "$WORK/server.log" | grep -qF '"t
 fi
 echo "clip received"
 
+echo "== devcli clip-image (phone to Mac) =="
+# PNG magic header + > 300 KiB payload so multi-chunk framing is exercised.
+printf '\x89PNG\r\n\x1a\n' >"$WORK/clip.png"
+head -c 350000 /dev/urandom >>"$WORK/clip.png"
+clip_size="$(wc -c <"$WORK/clip.png" | tr -d ' ')"
+clip_sha="$(shasum -a 256 "$WORK/clip.png" | awk '{print $1}')"
+clip_img_out="$("$DEVCLI" clip-image "$WORK/clip.png")"
+printf '%s\n' "$clip_img_out"
+expected=$'CONNECTED droiddrop-server\nSENT'
+if [[ "$clip_img_out" != "$expected" ]]; then
+    echo "unexpected clip-image output" >&2
+    exit 1
+fi
+wait_for_log "^CLIP_IMAGE devcli image/png $clip_size $clip_sha\$"
+echo "clip image received on Mac"
+
+echo "== devcli receive-clip-image (Mac to phone) =="
+connected_before="$(grep -c '^CONNECTED devcli$' "$WORK/server.log" || true)"
+"$DEVCLI" receive-clip-image "$WORK/clip-down.png" >"$WORK/receive-clip.out" &
+RECEIVE_PID=$!
+connected=0
+for _ in $(seq 1 100); do
+    connected="$(grep -c '^CONNECTED devcli$' "$WORK/server.log" || true)"
+    if (( connected > connected_before )); then
+        break
+    fi
+    if ! kill -0 "$RECEIVE_PID" 2>/dev/null; then
+        echo "devcli receive-clip-image exited before it connected" >&2
+        cat "$WORK/receive-clip.out" >&2 || true
+        exit 1
+    fi
+    sleep 0.2
+done
+if (( connected <= connected_before )); then
+    echo "timed out waiting for the devcli receive-clip-image session" >&2
+    exit 1
+fi
+echo "send-clip-image $fingerprint image/png $WORK/clip.png" >&3
+for _ in $(seq 1 300); do
+    kill -0 "$RECEIVE_PID" 2>/dev/null || break
+    sleep 0.1
+done
+if kill -0 "$RECEIVE_PID" 2>/dev/null; then
+    echo "timed out waiting for devcli receive-clip-image to finish" >&2
+    cat "$WORK/receive-clip.out" >&2 || true
+    exit 1
+fi
+receive_status=0
+wait "$RECEIVE_PID" || receive_status=$?
+RECEIVE_PID=""
+cat "$WORK/receive-clip.out"
+if (( receive_status != 0 )); then
+    echo "devcli receive-clip-image exited with $receive_status" >&2
+    exit 1
+fi
+if ! grep -qxF "CLIP_IMAGE image/png $clip_size $clip_sha" "$WORK/receive-clip.out"; then
+    echo "devcli receive-clip-image did not report expected image" >&2
+    exit 1
+fi
+cmp "$WORK/clip.png" "$WORK/clip-down.png"
+echo "clip image matches on phone"
+
 echo "== devcli pair again (server still trusts devcli) =="
 echo "pair" >&3
 for _ in $(seq 1 50); do
