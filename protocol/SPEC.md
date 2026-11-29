@@ -29,8 +29,8 @@ Length  = 1 + byte length of Payload
 | `0x01` | control | UTF-8 JSON object (§4), at most **524 288** bytes |
 | `0x02` | chunk | `TransferId:16 bytes` `Offset:u64` `Data:1..1 048 576 bytes` |
 
-- `TransferId` in a chunk frame is the 16 raw bytes of the UUID (RFC 4122 byte order), i.e. the 32 hex digits of its text form in order.
-- `Offset` is the byte position of `Data[0]` within the file.
+- `TransferId` in a chunk frame is the 16 raw bytes of the UUID (RFC 4122 byte order), i.e. the 32 hex digits of its text form in order. It identifies either a `file_offer` or a `clip_image`.
+- `Offset` is the byte position of `Data[0]` within the file or clipboard image.
 - Maximum `Length` is therefore `1 + 16 + 8 + 1 048 576 = 1 048 601`.
 
 Decoders MUST validate the header before reading or allocating the payload and MUST reject, with the given error code:
@@ -79,6 +79,7 @@ Common member formats:
 | type | members | notes |
 |---|---|---|
 | `clip` | `id`: uuid, `mime`: nonempty, `text`: string | v1 senders only use `mime = "text/plain"`. Receivers MUST ignore clips with any other mime. `text` is at most 262 144 UTF-8 bytes; this is not a protocol error: senders MUST NOT send larger clips; receivers MUST ignore (drop) larger clips without closing the connection. |
+| `clip_image` | `id`: uuid, `mime`: nonempty, `size`: int ≥ 1, `sha256`: sha256hex | Image clipboard payload, followed by chunk frames (§3) whose `TransferId` is `id`, covering `[0, size)` in order, each ≤ 1 048 576 bytes. Supported `mime` values are `"image/png"`, `"image/jpeg"`, and `"image/webp"`. `size` is at most 16 777 216 bytes (16 MiB); this is not a protocol error: senders MUST NOT send larger images or unsupported mimes; receivers MUST ignore (drop) them and their chunks without closing the connection. |
 
 ### 4.3 File transfer
 
@@ -146,8 +147,9 @@ The server advertises Bonjour service type `_droiddrop._tcp` in domain `local.` 
 
 ## 8. Clipboard semantics
 
-- Each side remembers `lastRemoteHash = SHA-256(text)` of the last clip it applied from the peer, and MUST NOT send a local clipboard change whose text hashes to `lastRemoteHash`.
-- Clips larger than 262 144 UTF-8 bytes are not sent.
+- Each side remembers `lastRemoteHash = SHA-256(bytes)` of the last clip it applied from the peer (UTF-8 bytes for `clip`, raw image bytes for `clip_image`), and MUST NOT send a local clipboard change whose bytes hash to `lastRemoteHash`.
+- Text clips larger than 262 144 UTF-8 bytes and image clips larger than 16 777 216 bytes are not sent.
+- For `clip_image`, a newer `clip_image` supersedes any in-progress one. Once `size` bytes have been received in order, the receiver verifies `SHA-256(bytes) == sha256` before applying the image; out-of-order chunks, overflowing chunks, or a hash mismatch drop the in-progress image without closing the connection. Chunks for an unknown or ignored `clip_image` `id` are ignored (§9 rule 5), so older peers ignore `clip_image` and its chunks cleanly.
 
 ## 9. File transfer semantics
 

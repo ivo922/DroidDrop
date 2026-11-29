@@ -67,17 +67,22 @@ def frames():
 
 def messages():
     tid = "0f8e2d1c-3b4a-4c5d-8e6f-7a8b9c0d1e2f"
+    cid = "5b2c8f9e-1d3a-4e7b-9c6d-0a1b2c3d4e5f"
     proof = b64url(bytes(range(32)))
     sha = hashlib.sha256(b"hello world").hexdigest()
     bid = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
     offer = {"type": "file_offer", "transferId": tid, "name": "photo.jpg", "size": 11, "sha256": sha, "mime": "image/jpeg"}
     batch = {"id": bid, "index": 0, "count": 2, "size": 11, "before": 0}
+    clip_img = {"type": "clip_image", "id": cid, "mime": "image/png", "size": 11, "sha256": sha}
 
     def offer_raw(b):
         return json.dumps({**offer, "batch": b}, separators=(",", ":"))
 
     def end_raw(**kw):
         return json.dumps({"type": "batch_end", "batch": bid, "count": 2, "sent": 2, **kw}, separators=(",", ":"))
+
+    def clip_img_raw(**kw):
+        return json.dumps({**clip_img, **kw}, separators=(",", ":"))
 
     valid = [
         {"type": "hello", "v": 1, "name": "Ivo's MacBook Pro", "platform": "macos"},
@@ -90,6 +95,9 @@ def messages():
         {"type": "pong", "id": 9007199254740991},
         {"type": "clip", "id": "5b2c8f9e-1d3a-4e7b-9c6d-0a1b2c3d4e5f", "mime": "text/plain", "text": ""},
         {"type": "clip", "id": "5b2c8f9e-1d3a-4e7b-9c6d-0a1b2c3d4e5f", "mime": "text/plain", "text": "line1\nline2 \"quoted\" ✓"},
+        {"type": "clip_image", "id": cid, "mime": "image/png", "size": 11, "sha256": sha},
+        {"type": "clip_image", "id": cid, "mime": "image/jpeg", "size": 16_777_216, "sha256": sha},
+        {"type": "clip_image", "id": cid, "mime": "image/webp", "size": 1, "sha256": sha},
         {"type": "file_offer", "transferId": tid, "name": "photo.jpg", "size": 11, "sha256": sha, "mime": "image/jpeg"},
         {"type": "file_offer", "transferId": tid, "name": "empty.txt", "size": 0,
          "sha256": hashlib.sha256(b"").hexdigest(), "mime": "text/plain"},
@@ -116,6 +124,9 @@ def messages():
             {"name": "batch_unknown_member_dropped",
              "input": {**offer, "batch": {**batch, "future": {"nested": True}}},
              "output": {**offer, "batch": batch}},
+            {"name": "clip_image_unknown_member_dropped",
+             "input": {**clip_img, "future": 1},
+             "output": clip_img},
         ],
         "validRaw": [
             {"name": "escaped_surrogate_pair",
@@ -209,6 +220,13 @@ def messages():
             {"name": "batch_end_count_zero", "raw": end_raw(count=0, sent=0)},
             {"name": "batch_end_cancelled_string", "raw": end_raw(cancelled="true")},
             {"name": "file_result_ok_number", "raw": "{\"type\":\"file_result\",\"transferId\":\"" + tid + "\",\"ok\":1}"},
+            {"name": "clip_image_uppercase_uuid", "raw": clip_img_raw(id=cid.upper())},
+            {"name": "clip_image_empty_mime", "raw": clip_img_raw(mime="")},
+            {"name": "clip_image_size_zero", "raw": clip_img_raw(size=0)},
+            {"name": "clip_image_negative_size", "raw": clip_img_raw(size=-1)},
+            {"name": "clip_image_size_string", "raw": clip_img_raw(size="11")},
+            {"name": "clip_image_uppercase_sha", "raw": clip_img_raw(sha256=sha.upper())},
+            {"name": "clip_image_missing_sha", "raw": json.dumps({k: v for k, v in clip_img.items() if k != "sha256"}, separators=(",", ":"))},
         ],
         "invalidHex": [
             {"name": "bad_utf8", "hex": "7b2274797065223a2270696e67222c226964223a312c2278223a22ff22 7d".replace(" ", "")},
