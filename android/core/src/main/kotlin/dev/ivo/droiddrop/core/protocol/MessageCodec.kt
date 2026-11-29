@@ -49,6 +49,12 @@ object MessageCodec {
             "ping" -> Message.Ping(o.integer("id"))
             "pong" -> Message.Pong(o.integer("id"))
             "clip" -> Message.Clip(o.uuid("id"), o.nonEmpty("mime"), o.string("text"))
+            "clip_image" -> Message.ClipImage(
+                id = o.uuid("id"),
+                mime = o.nonEmpty("mime"),
+                size = o.integer("size").also { if (it < 1) throw invalid("size must be >= 1") },
+                sha256 = o.string("sha256").also { if (!sha256Pattern.matches(it)) throw invalid("bad sha256") },
+            )
             "file_offer" -> Message.FileOffer(
                 transferId = o.uuid("transferId"),
                 name = o.nonEmpty("name"),
@@ -92,6 +98,10 @@ object MessageCodec {
             }
             is Message.Clip -> {
                 put("type", "clip"); put("id", message.id); put("mime", message.mime); put("text", message.text)
+            }
+            is Message.ClipImage -> {
+                put("type", "clip_image"); put("id", message.id); put("mime", message.mime)
+                put("size", message.size); put("sha256", message.sha256)
             }
             is Message.FileOffer -> {
                 put("type", "file_offer"); put("transferId", message.transferId); put("name", message.name)

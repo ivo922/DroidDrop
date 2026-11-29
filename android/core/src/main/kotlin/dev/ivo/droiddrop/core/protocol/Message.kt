@@ -19,6 +19,7 @@ sealed interface Message {
     data class Ping(val id: Long) : Message
     data class Pong(val id: Long) : Message
     data class Clip(val id: String, val mime: String, val text: String) : Message
+    data class ClipImage(val id: String, val mime: String, val size: Long, val sha256: String) : Message
     data class FileOffer(
         val transferId: String,
         val name: String,

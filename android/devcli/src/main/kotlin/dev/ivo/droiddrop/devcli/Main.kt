@@ -1,6 +1,8 @@
 package dev.ivo.droiddrop.devcli
 
+import dev.ivo.droiddrop.core.clipboard.ClipImageReceiver
 import dev.ivo.droiddrop.core.clipboard.ClipOutbox
+import dev.ivo.droiddrop.core.clipboard.ClipRules
 import dev.ivo.droiddrop.core.pairing.Base64Url
 import dev.ivo.droiddrop.core.pairing.PairUri
 import dev.ivo.droiddrop.core.protocol.Frame
@@ -57,6 +59,8 @@ fun main(args: Array<String>) {
         "send" -> send(client, home, args.drop(1).ifEmpty { usage() })
         "receive" -> receive(client, home, args.drop(1))
         "clip" -> clip(client, home, args.getOrNull(1) ?: usage())
+        "clip-image" -> clipImage(client, home, args.getOrNull(1) ?: usage())
+        "receive-clip-image" -> receiveClipImage(client, home, args.getOrNull(1) ?: usage())
         else -> usage()
     }
 }
@@ -64,7 +68,8 @@ fun main(args: Array<String>) {
 private fun usage(): Nothing {
     System.err.println(
         "usage: devcli pair '<droiddrop://pair?...>' | devcli connect [--ping] | devcli send <file>... | " +
-            "devcli receive <dir> [--count N] [--batch-end] | devcli clip <text>",
+            "devcli receive <dir> [--count N] [--batch-end] | devcli clip <text> | " +
+            "devcli clip-image <file> | devcli receive-clip-image <out-file>",
     )
     exitProcess(2)
 }
@@ -158,6 +163,86 @@ private fun clip(client: DroidDropClient, home: File, text: String) {
         println("ERROR ${oneLine(e.message ?: e.toString())}")
     }
     if (!sent) exitProcess(1)
+}
+
+/** Sends one image clip as an explicit tap would: prints SENT, or NOT_SENT <decision> and exits 1. */
+private fun clipImage(client: DroidDropClient, home: File, path: String) {
+    val server = loadServer(home) ?: run { println("ERROR not paired"); exitProcess(1) }
+    val bytes = try {
+        File(path).readBytes()
+    } catch (e: Exception) {
+        println("ERROR ${oneLine(e.message ?: e.toString())}")
+        exitProcess(1)
+    }
+    val mime = ClipRules.sniffImageMime(bytes) ?: run { println("NOT_SENT Unsupported"); exitProcess(1) }
+    var sent = false
+    try {
+        runBlocking {
+            client.run(server.host, server.port, Base64Url.decode32(server.fingerprint)!!, null, object : SessionListener {
+                override fun onConnected(serverName: String, sender: MessageSender) {
+                    println("CONNECTED $serverName")
+                    when (val decision = ClipOutbox().decideImage(mime, bytes, automatic = false)) {
+                        is ClipOutbox.Decision.SendImage -> {
+                            sender.send(decision.header)
+                            var offset = 0
+                            while (offset < decision.data.size) {
+                                val end = minOf(offset + ClipRules.IMAGE_CHUNK_SIZE, decision.data.size)
+                                sender.send(Frame.Chunk(decision.header.id, offset.toLong(), decision.data.copyOfRange(offset, end)))
+                                offset = end
+                            }
+                            sent = true
+                            println("SENT")
+                        }
+                        else -> println("NOT_SENT $decision")
+                    }
+                    throw Done()
+                }
+            })
+        }
+        println("CLOSED")
+    } catch (e: Done) {
+        // Session ended on purpose.
+    } catch (e: Exception) {
+        println("ERROR ${oneLine(e.message ?: e.toString())}")
+    }
+    if (!sent) exitProcess(1)
+}
+
+/** Waits for one clipboard image from the Mac and saves it to [outPath]. */
+private fun receiveClipImage(client: DroidDropClient, home: File, outPath: String) {
+    val server = loadServer(home) ?: run { println("ERROR not paired"); exitProcess(1) }
+    val receiver = ClipImageReceiver()
+    var received = false
+    try {
+        runBlocking {
+            client.run(server.host, server.port, Base64Url.decode32(server.fingerprint)!!, null, object : SessionListener {
+                override fun onConnected(serverName: String, sender: MessageSender) {
+                    println("CONNECTED $serverName")
+                }
+
+                override fun onMessage(message: Message) {
+                    if (message is Message.ClipImage) receiver.start(message)
+                }
+
+                override fun onChunk(chunk: Frame.Chunk) {
+                    val result = receiver.chunk(chunk)
+                    val image = result.completed ?: return
+                    val out = File(outPath)
+                    out.parentFile?.mkdirs()
+                    out.writeBytes(image.data)
+                    println("CLIP_IMAGE ${image.mime} ${image.data.size} ${image.sha256}")
+                    received = true
+                    throw Done()
+                }
+            })
+        }
+        println("CLOSED")
+    } catch (e: Done) {
+        // Image received.
+    } catch (e: Exception) {
+        println("ERROR ${oneLine(e.message ?: e.toString())}")
+    }
+    if (!received) exitProcess(1)
 }
 
 /** Stdout lines are one event each, so embedded newlines would split them. */

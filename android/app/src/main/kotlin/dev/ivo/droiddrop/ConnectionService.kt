@@ -16,6 +16,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationManagerCompat
+import dev.ivo.droiddrop.core.clipboard.ClipImageReceiver
 import dev.ivo.droiddrop.core.clipboard.ClipRules
 import dev.ivo.droiddrop.core.pairing.Base64Url
 import dev.ivo.droiddrop.core.pairing.PairUri
@@ -61,9 +62,12 @@ class ConnectionService : Service() {
     private lateinit var store: PairingStore
     private lateinit var locator: MacLocator
     private lateinit var clipboard: ClipboardWriter
+    private lateinit var clipImages: ClipboardImageStore
     private lateinit var partials: PartialStore
     private lateinit var downloads: DownloadsDestination
-    private lateinit var hold: LockedClipHold
+    private lateinit var hold: LockedClipHold<IncomingClip>
+    /** Serializes clipboard writes (including image disk saves on IO) so text and image clips stay in strict arrival order. */
+    private val applyClips = Channel<IncomingClip>(Channel.UNLIMITED)
     /** Lock and unlock, delivered on the main thread like the clip writes they release. */
     private val lockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -75,9 +79,9 @@ class ConnectionService : Service() {
             }
         }
 
-        private fun applyHeld(text: String) {
+        private fun applyHeld(clip: IncomingClip) {
             Log.d(TAG, "applied held clip")
-            applyClip(text)
+            applyClips.trySend(clip)
         }
     }
     private var loop: Job? = null
@@ -87,7 +91,19 @@ class ConnectionService : Service() {
         store = PairingStore(this)
         locator = MacLocator(this)
         clipboard = ClipboardWriter.forContext(this)
+        clipImages = ClipboardImageStore(File(cacheDir, "clipboard"))
         hold = LockedClipHold(lockedNow(), ClipHoldSetting(this)::load)
+        scope.launch {
+            for (clip in applyClips) {
+                try {
+                    applyIncomingClip(clip)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "could not apply clip", e)
+                }
+            }
+        }
         val lockEvents = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
@@ -104,6 +120,7 @@ class ConnectionService : Service() {
         if (Transfers.retry.isEmpty()) TransferNotifications.cancelSentSummary(this)
         scope.launch(Dispatchers.IO) { runCatching { partials.prune() } }
         scope.launch(Dispatchers.IO) { runCatching { pruneOutgoingSpool() } }
+        scope.launch(Dispatchers.IO) { runCatching { clipImages.prune() } }
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(networkCallback)
         scope.launch {
             ConnectionStatus.state.collect { state ->
@@ -375,13 +392,31 @@ class ConnectionService : Service() {
         getSystemService(KeyguardManager::class.java).isKeyguardLocked ||
             !getSystemService(PowerManager::class.java).isInteractive
 
-    /** Main thread. Clip text is never logged. */
-    private fun applyClip(text: String) {
-        if (clipboard.write(text)) {
-            // Before the clip listener runs: it is dispatched later on this same looper.
-            Clips.link.outbox.noteRemote(text)
-        } else {
-            Log.w(TAG, "could not apply clip")
+    /** Saves an image clip off the main thread if needed, then applies to the system clipboard on Main. Never logs clip data. */
+    private suspend fun applyIncomingClip(clip: IncomingClip) {
+        when (clip) {
+            is IncomingClip.Text -> withContext(Dispatchers.Main) {
+                if (clipboard.write(clip.text)) {
+                    // Before the clip listener runs: it is dispatched later on this same looper.
+                    Clips.link.outbox.noteRemote(clip.text)
+                } else {
+                    Log.w(TAG, "could not apply clip")
+                }
+            }
+            is IncomingClip.Image -> {
+                val file = withContext(Dispatchers.IO) { clipImages.save(clip.id, clip.mime, clip.data) }
+                if (file == null) {
+                    Log.w(TAG, "could not save clipboard image ${clip.id}")
+                    return
+                }
+                withContext(Dispatchers.Main) {
+                    if (clipboard.writeImage(file)) {
+                        Clips.link.outbox.noteRemoteImage(clip.data)
+                    } else {
+                        Log.w(TAG, "could not apply clipboard image ${clip.id}")
+                    }
+                }
+            }
         }
     }
 
@@ -390,6 +425,8 @@ class ConnectionService : Service() {
         onPaired: (String) -> Unit = {},
         onConnected: () -> Unit = {},
     ) = object : SessionListener {
+        private val clipImageReceiver = ClipImageReceiver()
+
         override fun onPaired(serverName: String) = onPaired(serverName)
 
         override fun onConnected(serverName: String, sender: MessageSender) {
@@ -401,25 +438,42 @@ class ConnectionService : Service() {
             ConnectionStatus.state.value = ConnectionState.Connected(serverName)
         }
 
-        // Runs on the session's IO thread and must not throw. Clip text is never logged.
+        // Runs on the session's IO thread and must not throw. Clip text and images are never logged.
         override fun onMessage(message: Message) {
             if (transfers.handle(message)) return
-            if (message !is Message.Clip) {
-                Log.d(TAG, "received $message")
-                return
-            }
-            val text = ClipRules.acceptIncoming(message)
-            if (text == null) {
-                Log.d(TAG, "ignored clip ${message.id}")
-                return
-            }
-            scope.launch(Dispatchers.Main) {
-                val now = hold.onClip(text, lockedNow())
-                if (now != null) applyClip(now) else Log.d(TAG, "held clip ${message.id}")
+            when (message) {
+                is Message.Clip -> {
+                    val text = ClipRules.acceptIncoming(message)
+                    if (text == null) {
+                        Log.d(TAG, "ignored clip ${message.id}")
+                        return
+                    }
+                    deliverIncomingClip(message.id, IncomingClip.Text(text))
+                }
+                is Message.ClipImage -> {
+                    clipImageReceiver.start(message)
+                }
+                else -> Log.d(TAG, "received $message")
             }
         }
 
-        override fun onChunk(chunk: Frame.Chunk) = transfers.chunk(chunk)
+        override fun onChunk(chunk: Frame.Chunk) {
+            val result = clipImageReceiver.chunk(chunk)
+            if (result.consumed) {
+                result.completed?.let { image ->
+                    deliverIncomingClip(image.id, IncomingClip.Image(image.id, image.mime, image.data, image.sha256))
+                }
+                return
+            }
+            transfers.chunk(chunk)
+        }
+
+        private fun deliverIncomingClip(id: String, clip: IncomingClip) {
+            scope.launch(Dispatchers.Main) {
+                val now = hold.onClip(clip, lockedNow())
+                if (now != null) applyClips.trySend(now) else Log.d(TAG, "held clip $id")
+            }
+        }
     }
 
     private fun deviceName(): String = ReconnectPolicy.deviceName(

@@ -2,6 +2,7 @@ package dev.ivo.droiddrop.core
 
 import dev.ivo.droiddrop.core.clipboard.ClipOutbox
 import dev.ivo.droiddrop.core.clipboard.ClipOutbox.Decision
+import dev.ivo.droiddrop.core.clipboard.ClipRules
 import dev.ivo.droiddrop.core.protocol.Message
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
@@ -62,5 +63,21 @@ class ClipOutboxTest {
         assertInstanceOf(Decision.Send::class.java, decision)
         val clipId = (decision as Decision.Send).clip.id
         assertTrue(Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$").matches(clipId), clipId)
+    }
+
+    @Test
+    fun sendsValidImageAndSkipsEchoOrSensitiveWhenAutomatic() {
+        val data = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47)
+        val expected = Decision.SendImage(Message.ClipImage(id, "image/png", 4, ClipRules.sha256Hex(data)), data)
+        assertEquals(expected, outbox.decideImage("image/png", data, automatic = false))
+        assertEquals(Decision.Empty, outbox.decideImage("image/png", byteArrayOf(), automatic = false))
+        assertEquals(Decision.Unsupported, outbox.decideImage("image/gif", data, automatic = false))
+        assertEquals(Decision.TooLarge, outbox.decideImage("image/png", ByteArray(ClipRules.MAX_IMAGE_BYTES + 1), automatic = false))
+        assertEquals(Decision.Sensitive, outbox.decideImage("image/png", data, automatic = true, sensitive = true))
+        assertEquals(expected, outbox.decideImage("image/png", data, automatic = false, sensitive = true))
+
+        outbox.noteRemoteImage(data)
+        assertEquals(Decision.FromMac, outbox.decideImage("image/png", data, automatic = true))
+        assertEquals(expected, outbox.decideImage("image/png", data, automatic = false))
     }
 }

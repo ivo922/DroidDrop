@@ -13,13 +13,17 @@ import java.io.IOException
 class ClipLinkTest {
     private class FakeSender(var fail: Boolean = false) : MessageSender {
         val messages = mutableListOf<Message>()
+        val frames = mutableListOf<Frame>()
 
         override fun send(message: Message) {
             if (fail) throw IOException("socket closed")
             messages += message
         }
 
-        override fun send(frame: Frame) = throw UnsupportedOperationException()
+        override fun send(frame: Frame) {
+            if (fail) throw IOException("socket closed")
+            frames += frame
+        }
     }
 
     private val link = ClipLink()
@@ -76,8 +80,9 @@ class ClipLinkTest {
     fun toastCopy() {
         assertEquals("Sent to MacBook", ClipLink.toast(Result.Sent, "MacBook", automatic = false))
         assertEquals("Not connected to MacBook.", ClipLink.toast(Result.NotConnected, "MacBook", automatic = false))
-        assertEquals("No text to send.", ClipLink.toast(Result.Empty, "MacBook", automatic = false))
+        assertEquals("No text or image to send.", ClipLink.toast(Result.Empty, "MacBook", automatic = false))
         assertEquals("Too much text to send (limit 256 KB).", ClipLink.toast(Result.TooLarge, "MacBook", automatic = false))
+        assertEquals("Image is too large to send (limit 16 MB).", ClipLink.toast(Result.ImageTooLarge, "MacBook", automatic = false))
         assertEquals("Could not send to MacBook.", ClipLink.toast(Result.Failed, "MacBook", automatic = false))
         assertNull(ClipLink.toast(Result.Skipped, "MacBook", automatic = false))
     }
@@ -91,5 +96,43 @@ class ClipLinkTest {
     fun automaticSendsAreSilent() {
         assertNull(ClipLink.toast(Result.Sent, "MacBook", automatic = true))
         assertNull(ClipLink.toast(Result.NotConnected, "MacBook", automatic = true))
+    }
+
+    @Test
+    fun sendsImageHeaderAndChunksInOrder() {
+        link.attach(sender)
+        val data = ByteArray(10) { it.toByte() }
+        assertEquals(Result.Sent, link.sendImage("image/png", data, automatic = false, chunkSize = 4))
+        val header = sender.messages.single() as Message.ClipImage
+        assertEquals("image/png", header.mime)
+        assertEquals(10L, header.size)
+        assertEquals(3, sender.frames.size)
+        val c0 = sender.frames[0] as Frame.Chunk
+        val c1 = sender.frames[1] as Frame.Chunk
+        val c2 = sender.frames[2] as Frame.Chunk
+        assertEquals(header.id, c0.transferId)
+        assertEquals(0L, c0.offset)
+        assertEquals(4, c0.data.size)
+        assertEquals(4L, c1.offset)
+        assertEquals(4, c1.data.size)
+        assertEquals(8L, c2.offset)
+        assertEquals(2, c2.data.size)
+    }
+
+    @Test
+    fun imageChecksOrderAndErrors() {
+        assertEquals(Result.Empty, link.sendImage("image/png", byteArrayOf(), automatic = false))
+        assertEquals(Result.Empty, link.sendImage("image/gif", byteArrayOf(1, 2), automatic = false))
+        assertEquals(Result.ImageTooLarge, link.sendImage("image/png", ByteArray(16 * 1024 * 1024 + 1), automatic = false))
+        assertEquals(Result.NotConnected, link.sendImage("image/png", byteArrayOf(1, 2), automatic = false))
+
+        val bytes = byteArrayOf(1, 2, 3)
+        link.outbox.noteRemoteImage(bytes)
+        link.attach(sender)
+        assertEquals(Result.Skipped, link.sendImage("image/png", bytes, automatic = true))
+        assertTrue(sender.messages.isEmpty())
+
+        link.attach(FakeSender(fail = true))
+        assertEquals(Result.Failed, link.sendImage("image/png", bytes, automatic = false))
     }
 }

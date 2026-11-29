@@ -13,8 +13,7 @@ class SendClipboardActivity : ComponentActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus || handled) return
         handled = true
-        val (text, sensitive) = OutgoingClip.read(this)
-        OutgoingClip.send(this, text, automatic = false, sensitive = sensitive)
-        finish()
+        val snapshot = OutgoingClip.read(this)
+        OutgoingClip.send(this, snapshot, automatic = false, onReadDone = ::finish)
     }
 }

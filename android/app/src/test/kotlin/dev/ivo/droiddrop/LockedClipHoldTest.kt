@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test
 
 class LockedClipHoldTest {
     private var enabled = true
-    private fun hold(locked: Boolean) = LockedClipHold(locked) { enabled }
+    private fun hold(locked: Boolean) = LockedClipHold<String>(locked) { enabled }
 
     @Test
     fun appliesImmediatelyWhileUnlocked() {
@@ -86,5 +86,19 @@ class LockedClipHoldTest {
         val hold = hold(locked = false)
         assertNull(hold.onClip("a", lockedNow = true)) // screen-off broadcast missed
         assertEquals("a", hold.onUnlocked())
+    }
+
+    @Test
+    fun latestMixedTextAndImageWinsOnUnlock() {
+        val hold = LockedClipHold<IncomingClip>(locked = true) { enabled }
+        val img = IncomingClip.Image("id-1", "image/png", byteArrayOf(1, 2, 3), "a".repeat(64))
+        assertNull(hold.onClip(IncomingClip.Text("first"), lockedNow = true))
+        assertNull(hold.onClip(img, lockedNow = true))
+        assertEquals(img, hold.onUnlocked())
+
+        hold.onLocked()
+        assertNull(hold.onClip(img, lockedNow = true))
+        assertNull(hold.onClip(IncomingClip.Text("latest"), lockedNow = true))
+        assertEquals(IncomingClip.Text("latest"), hold.onUnlocked())
     }
 }

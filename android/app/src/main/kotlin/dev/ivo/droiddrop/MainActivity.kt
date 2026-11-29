@@ -56,8 +56,8 @@ class MainActivity : ComponentActivity() {
     // Only a focused app may read the clipboard, so automatic sends run only while this screen is in front.
     // A clip the service just applied from the Mac also lands here; ClipOutbox skips it as FromMac.
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
-        val (text, sensitive) = OutgoingClip.read(this)
-        OutgoingClip.send(this, text, automatic = true, sensitive = sensitive)
+        val snapshot = OutgoingClip.read(this)
+        OutgoingClip.send(this, snapshot, automatic = true)
     }
 
     private val runtimePermissions = registerForActivityResult(
@@ -295,8 +295,8 @@ class MainActivity : ComponentActivity() {
 
     // This screen has window focus while its button is tapped, so it reads the clipboard itself (no SendClipboardActivity).
     private fun sendClipboard() {
-        val (text, sensitive) = OutgoingClip.read(this)
-        OutgoingClip.send(this, text, automatic = false, sensitive = sensitive)
+        val snapshot = OutgoingClip.read(this)
+        OutgoingClip.send(this, snapshot, automatic = false)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
