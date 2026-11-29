@@ -21,9 +21,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -39,6 +41,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -244,13 +250,44 @@ private fun UpdateBannerCard(
                 )
             }
             if (manifest.notes.isNotBlank()) {
-                Text(
-                    manifest.notes,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    maxLines = 6,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                val notesScroll = rememberScrollState()
+                val scrollbarColor = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.35f)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 180.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.25f))
+                        .drawWithContent {
+                            drawContent()
+                            val max = notesScroll.maxValue
+                            if (max > 0) {
+                                val pad = 6.dp.toPx()
+                                val trackHeight = (size.height - pad * 2).coerceAtLeast(0f)
+                                val contentHeight = size.height + max
+                                val thumbHeight = (trackHeight * (size.height / contentHeight))
+                                    .coerceIn(24.dp.toPx().coerceAtMost(trackHeight), trackHeight)
+                                val thumbTop = pad + (notesScroll.value.toFloat() / max) * (trackHeight - thumbHeight)
+                                val width = 3.dp.toPx()
+                                drawRoundRect(
+                                    color = scrollbarColor,
+                                    topLeft = Offset(size.width - width - 4.dp.toPx(), thumbTop),
+                                    size = Size(width, thumbHeight),
+                                    cornerRadius = CornerRadius(width / 2f, width / 2f),
+                                )
+                            }
+                        },
+                ) {
+                    Text(
+                        manifest.notes,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(notesScroll)
+                            .padding(start = 12.dp, top = 10.dp, end = 14.dp, bottom = 10.dp),
+                    )
+                }
             }
             when (state) {
                 is UpdateUiState.Downloading -> {
